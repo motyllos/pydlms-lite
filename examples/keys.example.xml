@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Example key file format read by pydlms_lite.keys (values are FAKE).
+  Przykładowy format pliku kluczy (wartości są FAŁSZYWE).
+  Keep real key files in keys/ - that directory is ignored by git.
+  Prawdziwe pliki trzymaj w keys/ - katalog jest pomijany przez git.
+  Collection hosts need only the "read" association keys.
+-->
+<securityfile>
+  <meters_keys>
+    <meter_keys meter_id="APA0087654321" serial_number="87654321">
+      <type name="current">
+        <assoc name="public"/>
+        <assoc name="read">
+          <keys>
+            <key name="authentication" hexvalue="000102030405060708090A0B0C0D0E0F"/>
+            <key name="unicast" hexvalue="101112131415161718191A1B1C1D1E1F"/>
+          </keys>
+        </assoc>
+      </type>
+    </meter_keys>
+  </meters_keys>
+</securityfile>

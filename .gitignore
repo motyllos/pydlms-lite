@@ -1,0 +1,172 @@
+# --- Secrets: NEVER commit / NIGDY nie commitować ---
+keys/
+*.xml
+!examples/**/*.example.xml
+config.yaml
+config.ini
+.env
+
+# --- Runtime state (invocation counters, SN object cache) ---
+state/
+*.lock
+
+# --- Measurement data / Dane pomiarowe ---
+profiles/
+*.csv
+logs/
+*.log
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+
+# --- GitHub Python template ---
+# pydlms-lite
+
+> [!IMPORTANT]
+> **🤖 AI-generated code / Kod wygenerowany z użyciem AI.**
+> The source code was generated with AI (Anthropic Claude) and tested on real
+> meters by a human maintainer. It has not been audited. See
+> [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
+> Kod źródłowy wygenerowano z użyciem AI (Anthropic Claude) i przetestowano
+> na prawdziwych licznikach. Nie był audytowany. Zob.
+> [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
+
+[English](#english) · [Polski](#polski)
+
+---
+
+## English
+
+A small pure-Python DLMS/COSEM (IEC 62056) client for reading electricity
+meters on Linux, over a serial port (optical probe, RS485) or TCP
+(RS485-to-Ethernet converters). Dependencies are minimal: `pyserial`, plus
+`cryptography` only for meters that need keys.
+
+### Features
+
+- HDLC framing, A-XDR encoding, AARQ/AARE, GET and READ services
+- Logical Name (LN) and Short Name (SN) referencing
+- Security: public client (no keys), HLS-GMAC with authenticated
+  encryption (AES-128-GCM); keys loaded from an XML security file
+- Register, clock and load-profile reading (class 7, range/entry selectors)
+- Meter simulator and offline tests, no hardware needed
+
+### Tested meters
+
+| Meter | Referencing | Security | Link |
+|---|---|---|---|
+| Landis+Gyr E650 / E550 | LN | public client 16 | TCP (RS485 converter), optical USB |
+| Landis+Gyr ZMD (older series) | SN | public client 16 | optical USB |
+| Apator (with key file) | LN | HLS-GMAC + encryption, client 2 | TCP (RS485 converter) |
+
+Other meters may work but have not been tested.
+
+### Known meter quirks
+
+- Landis+Gyr: HDLC server address = last 4 digits of the serial number +
+  1000 (4-byte addressing); the meter does not answer RLRQ (use `--no-rlrq`).
+- Landis+Gyr: profile entry numbers are ring-buffer positions, so select
+  profile data by date range, not by entry.
+- Landis+Gyr public client: billing profiles may be refused
+  (`read-write-denied`); reading the full object list may hang the meter.
+- Older ZMD meters accept only SN referencing (legacy conformance block).
+- HLS-GMAC: the f(StoC) response must use the invocation counter of the frame
+  that carries it. The invocation counter is stored in `state/`. Do not
+  delete it, or the meter will reject frames.
+
+### Installation
+
+```bash
+git clone https://github.com/<user>/pydlms-lite.git
+cd pydlms-lite
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Quick start
+
+<!-- TODO: fill in after the code is imported (exact commands and flags) -->
+
+### Security notes
+
+Never commit key files (`keys/`, `*.xml`) or the `state/` directory; both are
+listed in `.gitignore`. Meter keys allow reading, and sometimes writing, a
+real billing device.
+
+### License
+
+MIT, see [LICENSE](LICENSE).
+
+---
+
+## Polski
+
+Niewielki klient DLMS/COSEM (IEC 62056) w czystym Pythonie do odczytu
+liczników energii elektrycznej pod Linuxem: przez port szeregowy (głowica
+optyczna, RS485) lub TCP (konwertery RS485–Ethernet). Zależności są
+minimalne: `pyserial`, a `cryptography` tylko dla liczników z kluczami.
+
+### Funkcje
+
+- Ramki HDLC, kodowanie A-XDR, AARQ/AARE, usługi GET i READ
+- Adresowanie Logical Name (LN) i Short Name (SN)
+- Bezpieczeństwo: klient publiczny (bez kluczy) oraz HLS-GMAC z
+  szyfrowaniem (AES-128-GCM); klucze wczytywane z pliku XML
+- Odczyt rejestrów, zegara i profili obciążenia (klasa 7, selektory
+  zakresu i pozycji)
+- Symulator licznika i testy offline, bez potrzeby sprzętu
+
+### Przetestowane liczniki
+
+| Licznik | Adresowanie | Zabezpieczenie | Łącze |
+|---|---|---|---|
+| Landis+Gyr E650 / E550 | LN | klient publiczny 16 | TCP (konwerter RS485), USB optyczne |
+| Landis+Gyr ZMD (starsza seria) | SN | klient publiczny 16 | USB optyczne |
+| Apator (z plikiem kluczy) | LN | HLS-GMAC + szyfrowanie, klient 2 | TCP (konwerter RS485) |
+
+Inne liczniki mogą działać, ale nie były testowane.
+
+### Znane osobliwości liczników
+
+- Landis+Gyr: adres serwera HDLC = 4 ostatnie cyfry numeru seryjnego +
+  1000 (adresowanie 4-bajtowe); licznik nie odpowiada na RLRQ (użyj
+  `--no-rlrq`).
+- Landis+Gyr: numery wpisów profilu to pozycje w buforze cyklicznym, więc
+  dane profilu wybieraj zakresem dat, a nie numerem wpisu.
+- Landis+Gyr, klient publiczny: profile rozliczeniowe mogą być odrzucane
+  (`read-write-denied`); odczyt pełnej listy obiektów może zawiesić licznik.
+- Starsze liczniki ZMD przyjmują tylko adresowanie SN (stary blok
+  conformance).
+- HLS-GMAC: odpowiedź f(StoC) musi używać licznika wywołań ramki, w której
+  jest przesyłana. Licznik wywołań jest zapisywany w `state/`. Nie usuwaj
+  go, bo licznik zacznie odrzucać ramki.
+
+### Instalacja
+
+```bash
+git clone https://github.com/<user>/pydlms-lite.git
+cd pydlms-lite
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Szybki start
+
+<!-- TODO: uzupełnić po zaimportowaniu kodu (dokładne polecenia i flagi) -->
+
+### Bezpieczeństwo
+
+Nigdy nie commituj plików kluczy (`keys/`, `*.xml`) ani katalogu `state/`;
+oba są w `.gitignore`. Klucze licznika pozwalają odczytywać, a czasem
+zapisywać, dane rzeczywistego urządzenia rozliczeniowego.
+
+### Licencja
+
+MIT, zob. [LICENSE](LICENSE).

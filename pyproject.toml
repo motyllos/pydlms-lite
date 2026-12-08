@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pydlms-lite"
+version = "0.1.0"
+description = "Lightweight pure-Python DLMS/COSEM (IEC 62056) client for reading electricity meters (AI-generated code)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5"]
+keywords = ["dlms", "cosem", "iec62056", "smart-meter", "hdlc", "energy"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+security = ["cryptography>=41"]
+mysql = ["mysql-connector-python"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["pydlms_lite"]

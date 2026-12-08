@@ -1,0 +1,2 @@
+pyserial>=3.5
+cryptography>=41     # only for meters with keys (HLS-GMAC) / tylko dla liczników z kluczami
