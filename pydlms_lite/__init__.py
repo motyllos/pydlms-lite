@@ -15,4 +15,4 @@ Moduły:
   keys       wczytywanie kluczy z pliku XML
   cli        wspólne opcje wiersza poleceń dla skryptów
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"

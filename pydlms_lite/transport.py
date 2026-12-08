@@ -100,7 +100,9 @@ class SerialTransport:
                 self.rxbuf += chunk
                 last_byte = time.monotonic()
         if self.rxbuf:
-            log.warning("timeout, niekompletne dane w buforze: %s", hexs(self.rxbuf))
+            log.warning("timeout, niekompletne dane w buforze (odrzucone): %s", hexs(self.rxbuf))
+            # bez czyszczenia urwana ramka (zgubiony bajt) zjadałaby początek następnej odpowiedzi
+            self.rxbuf.clear()
         return None
 
     def recv_line(self, timeout: float) -> bytes | None:

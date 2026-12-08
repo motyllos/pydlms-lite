@@ -49,7 +49,7 @@ On Debian/Ubuntu, if `venv` is missing: `sudo apt install python3-venv`.
 python3 tests/test_offline.py
 ```
 
-The last line should read `Wszystkie testy przeszły: 47` (all tests passed).
+The last line should read `Wszystkie testy przeszły: 57` (all tests passed).
 
 **4. Serial port access** (only for USB/RS485 adapters, not for TCP)
 
@@ -113,6 +113,28 @@ invocation counter is kept in `state/`: do not delete it. If the meter expects a
 specific client system title, set `--system-title` or `DLMS_SYSTEM_TITLE`
 (default `PYDLMS01`).
 
+### Several meters on one RS485 line, noisy line
+
+Use the full 4-byte address with the physical part (`--physical`, `--lg`):
+with the logical address alone (1 byte) every meter on the line answers and the
+frames collide. `scripts/identify.py --scan <serial>` tries the usual address
+rules; `--scan --range 1 16383 --pause 0` checks every physical address (about
+two hours). A scan hit counts only when the reply comes from the address that
+was asked.
+
+If frames get lost or corrupted (log: `błąd sumy kontrolnej`, `brak odpowiedzi`,
+`cisza ... w środku ramki`), add `--retries 3 --max-info 32`. The client then asks
+the meter to repeat a lost reply, resends a request the meter did not hear, and
+gets short frames from the meter, so a damaged frame costs one short repeat.
+`get()` opens a new session after a lasting link loss. This only works around the
+line: check termination (120 Ω), A/B bias, the common ground, and the
+converter's serial format (8N1, same speed as the meter).
+
+SN meters (e.g. Landis+Gyr ZMD B40) are detected from the association reply;
+`read_energy.py` and `identify.py` switch to SN on their own and keep the object
+list in `scripts/state/sn_objects_<serial>.json`, shared with
+`read_profile_sn.py`.
+
 ### Security
 
 Never commit key files or the `state/` directory; `keys/`, `*.xml` and
@@ -159,7 +181,7 @@ Na Debianie/Ubuntu, jeśli brakuje `venv`: `sudo apt install python3-venv`.
 python3 tests/test_offline.py
 ```
 
-Ostatnia linia powinna brzmieć `Wszystkie testy przeszły: 47`.
+Ostatnia linia powinna brzmieć `Wszystkie testy przeszły: 57`.
 
 **4. Dostęp do portu szeregowego** (tylko dla adapterów USB/RS485, nie dla TCP)
 
@@ -222,6 +244,28 @@ numery wpisów w jego profilu to pozycje w buforze cyklicznym (wybieraj datami).
 Przy kluczach licznik ramek klienta jest zapisywany w `state/`: nie usuwaj go.
 Jeśli licznik oczekuje konkretnego system title klienta, ustaw
 `--system-title` albo `DLMS_SYSTEM_TITLE` (domyślnie `PYDLMS01`).
+
+### Kilka liczników na jednej linii RS485, zakłócona linia
+
+Używaj pełnego adresu 4-bajtowego z częścią fizyczną (`--physical`, `--lg`):
+na sam adres logiczny (1 bajt) odpowiadają wszystkie liczniki na linii i ramki
+się zderzają. `scripts/identify.py --scan <numer>` sprawdza typowe reguły
+adresów; `--scan --range 1 16383 --pause 0` sprawdza każdy adres fizyczny (ok.
+dwóch godzin). Trafienie liczy się tylko wtedy, gdy odpowiedź przyszła z adresu,
+o który pytano.
+
+Jeśli ramki giną albo są przekłamane (log: `błąd sumy kontrolnej`, `brak
+odpowiedzi`, `cisza ... w środku ramki`), dodaj `--retries 3 --max-info 32`.
+Klient prosi wtedy licznik o powtórzenie zgubionej odpowiedzi, ponawia zapytanie,
+którego licznik nie usłyszał, i dostaje od licznika krótkie ramki, więc uszkodzona
+ramka kosztuje jedno krótkie powtórzenie. Po trwałej utracie łącza `get()`
+zestawia nową sesję. To tylko obejście: sprawdź terminację (120 Ω), polaryzację
+A/B, wspólną masę i format portu konwertera (8N1, ta sama prędkość co licznik).
+
+Liczniki SN (np. Landis+Gyr ZMD B40) są rozpoznawane z odpowiedzi na asocjację:
+`read_energy.py` i `identify.py` same przełączają się na SN, a listę obiektów
+trzymają w `scripts/state/sn_objects_<numer>.json`, wspólnie z
+`read_profile_sn.py`.
 
 ### Bezpieczeństwo
 

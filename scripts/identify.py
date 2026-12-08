@@ -11,6 +11,8 @@ Przykłady:
   python3 scripts/identify.py --tcp 192.168.1.50:4001 --lg 12345678  # Landis+Gyr za konwerterem RS485-TCP
   python3 scripts/identify.py --tcp 192.168.1.50:4001 --physical 6678 --addr-size 4
   python3 scripts/identify.py --tcp 192.168.1.50:4001 --scan 12345678   # szukanie adresu (tylko SNRM)
+  python3 scripts/identify.py --tcp 192.168.1.50:4001 --scan --range 1 16383 --pause 0   # pełny przegląd
+  python3 scripts/identify.py --tcp 192.168.1.50:4001 --physical 9950 --retries 3 --max-info 32  # zakłócona linia
 
 Każde uruchomienie zapisuje pełny log ramek do logs/identify_<data>.log.
 """
@@ -42,23 +44,45 @@ IDENT_OBJECTS = [
 ]
 
 
-def scan(a, serial_no: str):
-    """Wysyła SNRM dla kolejnych adresów serwera; zgłasza, który dał UA. Bez asocjacji."""
+def scan_combos(a, serial_no: str):
+    if a.range:
+        return [(4, 1, p, "") for p in range(a.range[0], a.range[1] + 1)]
     combos = []
-    if serial_no:
-        s = "".join(c for c in serial_no if c.isdigit())
+    s = "".join(c for c in serial_no if c.isdigit())
+    if s:
         combos.append((4, 1, int(s[-4:]) + 1000, "Landis+Gyr: 4 cyfry + 1000 (potwierdzone e650)"))
+        combos.append((4, 1, int(s[-4:]) + 100, "Apator: 4 cyfry + 100 (zaobserwowane na ESOX)"))
     combos += [(1, 1, None, "tylko logiczny - na wspólnej magistrali odpowiada kilka liczników!"),
                (2, 1, 17, ""), (2, 1, 16, ""), (2, 1, 1, ""), (4, 1, 17, ""), (4, 1, 16, ""), (4, 1, 1, "")]
-    if serial_no:
-        for phys in (int(s[-4:]), int(s[-3:]), int(s[-2:]), int(s[-2:]) + 16):
+    if s:
+        for phys in (int(s[-4:]), int(s[-3:]), int(s[-2:]), int(s[-2:]) + 16, int(s) % 16384):
             combos.append((4, 1, phys, "z numeru - do weryfikacji"))
             if phys <= 0x7F:
                 combos.append((2, 1, phys, "z numeru - do weryfikacji"))
+    seen, out = set(), []
+    for c in combos:
+        if c[:3] not in seen:
+            seen.add(c[:3])
+            out.append(c)
+    return out
+
+
+def scan(a, serial_no: str):
+    """
+    Wysyła SNRM dla kolejnych adresów serwera; zgłasza, który dał UA. Bez asocjacji.
+    Trafienie liczy się tylko, gdy odpowiedź jest zaadresowana DO NAS i OD TEGO adresu, o który pytaliśmy
+    (inaczej zaległa ramka z bufora konwertera albo odpowiedź innego licznika daje fałszywy wynik).
+    Ramka z pasującymi adresami, ale złym FCS = "możliwe" - i też dostaje DISC, żeby licznik nie został w NRM.
+    """
+    combos = scan_combos(a, serial_no)
     t = make_transport(a)
-    found = []
+    src = H.encode_client_address(a.client)
+    my_parts = H.decode_address(src, 0)[0]
+    found, maybe = [], []
+    quiet = len(combos) > 50
+    t0 = time.monotonic()
     try:
-        for size, logical, phys, note in combos:
+        for n, (size, logical, phys, note) in enumerate(combos, 1):
             if a.mode_e:
                 try:
                     open_mode_e(t)
@@ -66,28 +90,50 @@ def scan(a, serial_no: str):
                     logging.warning("tryb E: %s", e)
                     continue
             dst = H.encode_server_address(logical, phys, size)
-            src = H.encode_client_address(a.client)
+            want_parts = H.decode_address(dst, 0)[0]
             t.flush_input()
             t.send(H.build_snrm(dst, src), f"SCAN size={size} log={logical} phys={phys}")
-            raw = t.recv_frame()
-            res = "brak odpowiedzi"
-            if raw:
-                f = H.parse_frame(raw)
+            res, hit = "brak odpowiedzi", None
+            for _ in range(3):  # odpowiedź + ewentualne obce ramki w buforze
+                raw = t.recv_frame()
+                if not raw:
+                    break
+                try:
+                    f = H.parse_frame(raw)
+                except ValueError as e:
+                    res = f"nieczytelna ramka ({e})"
+                    continue
+                ours = f.dst == my_parts and f.src == want_parts
+                if not ours:
+                    res = f"obca ramka: {f.describe()}"
+                    logging.warning("SCAN phys=%s: obca ramka %s", phys, f.describe())
+                    continue
                 res = f.describe()
                 if f.kind in ("UA", "DM", "FRMR"):
-                    found.append((size, logical, phys, f.kind))
-                if f.kind == "UA":  # zamknij łącze przed kolejną próbą
-                    t.send(H.build_disc(dst, src), "DISC")
-                    t.recv_frame()
-            print(f"size={size} logical={logical} physical={phys!s:>5}  ->  {res}"
-                  + (f"   [{note}]" if note else ""))
-            time.sleep(a.pause)
+                    hit = f.kind if (f.hcs_ok and f.fcs_ok) else f"{f.kind}?"
+                break
+            if hit:
+                (found if not hit.endswith("?") else maybe).append((size, logical, phys, hit))
+                t.flush_input()
+                t.send(H.build_disc(dst, src), "DISC")  # nie zostawiaj licznika w NRM
+                t.recv_frame()
+            if not quiet or hit:
+                print(f"size={size} logical={logical} physical={phys!s:>5}  ->  {res}"
+                      + (f"   [{note}]" if note else ""), flush=True)
+            elif n % 200 == 0:
+                el = time.monotonic() - t0
+                print(f"... {n}/{len(combos)} phys={phys}, {el:.0f}s, zostało ~{el / n * (len(combos) - n) / 60:.0f} min",
+                      flush=True)
+            if a.pause:
+                time.sleep(a.pause)
     finally:
         t.close()
     print("\nOdpowiedzi:", found or "żadnej")
+    if maybe:
+        print("Możliwe (adres pasuje, ramka uszkodzona - sprawdź ponownie):", maybe)
     best = [f for f in found if f[0] == 4 and f[3] == "UA"]
     if best:
-        print(f"Zalecane: --addr-size 4 --physical {best[0][2]}")
+        print("Zalecane: " + " albo ".join(f"--addr-size 4 --physical {b[2]}" for b in best))
 
 
 def identify(a):
@@ -101,6 +147,7 @@ def identify(a):
         print("\n== Asocjacja ==")
         try:
             assoc = c.associate()
+            print(f"adresowanie {assoc.get('referencing', 'LN')}")
         except DlmsError as e:
             print(f"ODRZUCONA: {e}")
             c.disconnect_link()
@@ -141,6 +188,8 @@ def main():
                    help="szukaj adresu serwera (tylko SNRM); opcjonalnie numer seryjny")
     p.add_argument("--serial", default=None, help="numer seryjny dla --scan (alternatywnie)")
     p.add_argument("--pause", type=float, default=0.5, help="przerwa między próbami w --scan [s]")
+    p.add_argument("--range", type=int, nargs=2, metavar=("OD", "DO"),
+                   help="--scan: przegląd adresów fizycznych OD..DO (adres 4-bajtowy, log=1)")
     a = resolve_args(p.parse_args())
     path = setup_logging("identify", a.verbose)
     print(f"log: {path}")

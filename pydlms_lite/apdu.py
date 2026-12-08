@@ -297,7 +297,10 @@ def build_read_request(base_names: list[int]) -> bytes:
 
 
 def parse_read_response(apdu: bytes) -> list[tuple[str, object]]:
-    """ReadResponse: 0C <liczba> { 00 <Data> | 01 <DataAccessResult> }. Zwraca [('data', DlmsValue) | ('error', kod)]."""
+    """
+    ReadResponse: 0C <liczba> { 00 <Data> | 01 <DataAccessResult> | 02 <data-block-result> | 03 <block-number> }.
+    Zwraca [('data', DlmsValue) | ('error', kod) | ('block', (ostatni, nr, surowe bajty)) | ('block-number', nr)].
+    """
     if apdu[:1] == b"\x0E":
         raise ValueError(f"confirmedServiceError: {describe_service_error(apdu)}")
     if apdu[:1] != b"\x0C":
@@ -312,8 +315,17 @@ def parse_read_response(apdu: bytes) -> list[tuple[str, object]]:
         elif choice == 0x01:
             out.append(("error", apdu[p + 1]))
             p += 2
+        elif choice == 0x02:  # last-block BOOLEAN, block-number Unsigned16, raw-data OCTET STRING
+            last = apdu[p + 1] != 0
+            nr = int.from_bytes(apdu[p + 2:p + 4], "big")
+            ln, q = decode_length(apdu, p + 4)
+            out.append(("block", (last, nr, bytes(apdu[q:q + ln]))))
+            p = q + ln
+        elif choice == 0x03:
+            out.append(("block-number", int.from_bytes(apdu[p + 1:p + 3], "big")))
+            p += 3
         else:
-            raise NotImplementedError(f"ReadResponse: wariant 0x{choice:02X} (np. data-block) - do zrobienia")
+            raise NotImplementedError(f"ReadResponse: wariant 0x{choice:02X}")
     return out
 
 

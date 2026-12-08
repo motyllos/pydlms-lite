@@ -34,7 +34,11 @@ def add_connection_args(p):
                    help="nie wysyłaj RLRQ (e650/e550 go nie obsługują) - tylko DISC")
     p.add_argument("--timeout", type=float, default=None, help="timeout ramki [s]; domyślnie 5, TCP 8, LoRa: 30")
     p.add_argument("--ibt", type=float, default=1.0, help="cisza między bajtami [s]; LoRa: 8")
-    p.add_argument("--retries", type=int, default=1)
+    p.add_argument("--retries", type=int, default=1,
+                   help="powtórzenia przy zgubionej/uszkodzonej ramce (zakłócona linia RS485: 3)")
+    p.add_argument("--max-info", type=int, default=None, metavar="N",
+                   help="najdłuższe pole info ramek od licznika (np. 32); krótsze ramki rzadziej giną na "
+                        "zakłóconej linii, licznik segmentuje dłuższe odpowiedzi (może wynegocjować więcej)")
     p.add_argument("-v", "--verbose", action="store_true", help="ramki HEX także na ekranie")
 
 
@@ -73,14 +77,23 @@ def make_transport(a):
     return SerialTransport(a.port, a.baud, a.format, rx_timeout=a.timeout, inter_byte_timeout=a.ibt)
 
 
+def sn_objects_path(a) -> str:
+    """Plik z listą obiektów SN - ten sam dla read_energy, identify i read_profile_sn (scripts/state/)."""
+    tag = a.lg or (str(a.physical) if a.physical else "addr1")
+    return os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "state", f"sn_objects_{tag}.json")
+
+
 def make_client(a, t):
     if a.mode_e:
         info = open_mode_e(t)
         print(f"IEC 62056-21: producent {info['manufacturer']}, ident '{info['ident']}', HDLC {info['baud']} Bd")
-    return HdlcDlmsClient(t, client_address=a.client, server_logical=a.logical,
-                          server_physical=a.physical, server_address_size=a.addr_size,
-                          password=a.password.encode() if a.password is not None else None,
-                          retries=a.retries, use_rlrq=not a.no_rlrq)
+    c = HdlcDlmsClient(t, client_address=a.client, server_logical=a.logical,
+                       server_physical=a.physical, server_address_size=a.addr_size,
+                       password=a.password.encode() if a.password is not None else None,
+                       retries=a.retries, use_rlrq=not a.no_rlrq)
+    c.max_info_rx = getattr(a, "max_info", None)
+    c.sn_cache = sn_objects_path(a)
+    return c
 
 
 def describe_target(a) -> str:
@@ -99,6 +112,10 @@ def hint_for(err, a) -> str:
             h += " --lg liczy adres wg reguły Landis+Gyr (4 cyfry + 1000) - innych producentów nie dotyczy."
         h += " Sprawdź adres przez scripts/identify.py --scan <numer>."
         return h
+    if "brak poprawnej odpowiedzi" in s or "błąd sumy" in s:
+        return ("\nPodpowiedź: ramki giną albo są przekłamane (zakłócona linia RS485, inny master na magistrali)."
+                " Spróbuj --retries 3 --max-info 32 i sprawdź linię: scripts/identify.py --scan, terminacja 120 Ω,"
+                " polaryzacja A/B, masa.")
     if "authentication-failure" in s:
         h = "\nPodpowiedź: złe hasło/klucz albo zły klient"
         if getattr(a, "keys", None):

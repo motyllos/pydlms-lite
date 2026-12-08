@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pydlms-lite"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight pure-Python DLMS/COSEM (IEC 62056) client for reading electricity meters (AI-generated code)"
 readme = "README.md"
 license = { text = "MIT" }

@@ -280,7 +280,8 @@ class Session:
         self.t = make_transport(self.a)
         c = make_client(self.a, self.t)
         c.logical_name = False  # AARQ SN (kontekst 2.16.756.5.8.1.2) zamiast LN
-        c.retries = 0           # ponowienie ramki rozsynchronizowuje HDLC - zamiast tego nowe połączenie
+        # powtórzenia ramek HDLC (--retries) są bezpieczne od 0.2.0 (RR z prośbą o powtórzenie);
+        # przy trwałej utracie łącza dalej działa nowe połączenie (MAX_RECONNECTS)
         c.connect_link()
         self.assoc = c.associate()
         self.r.c = c

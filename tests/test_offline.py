@@ -160,6 +160,120 @@ check("[MAP110] 0x25D8 = 1-1:1.8.0, int64 516309718, skaler -2, Wh -> 5163.09718
 e15 = scaled(res[19][1].value, -2); e1 = scaled(res[37][1].value, -2); e2 = scaled(res[22][1].value, -2)
 check("[MAP110] spójność: 15.8.0 = 1.8.0 + 2.8.0", abs(e15 - (e1 + e2)) < 0.01, f"{e15} vs {e1}+{e2}")
 
+print("Odzyskiwanie HDLC na zakłóconej linii (symulowany licznik w pamięci)")
+import logging
+logging.disable(logging.WARNING)
+from pydlms_lite.client import DlmsLinkError, HdlcDlmsClient
+
+_C, _S = H.encode_client_address(16), H.encode_server_address(1, 1234, 4)
+
+
+class LossyMeter:
+    """V(S)/V(R) jak w liczniku; drop/corrupt = numery odpowiedzi licznika, deaf = numery ramek klienta.
+    retx=False: licznik nie powtarza ramki na RR (wtedy klient zestawia sesję od nowa)."""
+
+    def __init__(self, drop=(), corrupt=(), deaf=(), sn=False, retx=True):
+        self.vs = self.vr = 0; self.last = None; self.pending = []; self.out = []
+        self.n = self.rx = 0; self.maxinfo = 128
+        self.drop, self.corrupt, self.deaf, self.sn, self.retx = set(drop), set(corrupt), set(deaf), sn, retx
+
+    def _reply(self, fr):
+        self.n += 1
+        if self.n in self.drop:
+            return
+        if self.n in self.corrupt:
+            fr = fr[:-3] + bytes([fr[-3] ^ 0x5A]) + fr[-2:]
+        self.out.append(fr)
+
+    def _apdu(self, apdu):
+        data = H.LLC_RESPONSE + apdu
+        segs = [data[i:i + self.maxinfo] for i in range(0, len(data), self.maxinfo)]
+        self.pending = segs[1:]
+        self.last = H.build_frame(_C, _S, H.ctrl_i(self.vs, self.vr), segs[0], segmented=bool(self.pending))
+        self.vs = (self.vs + 1) & 7
+        self._reply(self.last)
+
+    def handle(self, raw):
+        self.rx += 1
+        if self.rx in self.deaf:
+            return
+        f = H.parse_frame(raw)
+        if f.kind == "SNRM":
+            self.vs = self.vr = 0
+            self.maxinfo = H.decode_snrm_params(f.info).get("max_info_rx", 128)
+            return self._reply(H.build_frame(_C, _S, H.CTRL_UA, H.encode_snrm_params(
+                {"max_info_tx": self.maxinfo, "max_info_rx": 128, "window_tx": 1, "window_rx": 1})))
+        if f.kind == "DISC":
+            return self._reply(H.build_frame(_C, _S, H.CTRL_UA))
+        if f.kind == "RR":
+            if self.last and f.nr == ((self.vs - 1) & 7) and self.retx:
+                return self._reply(self.last)
+            if self.pending and f.nr == self.vs:
+                seg = self.pending.pop(0)
+                self.last = H.build_frame(_C, _S, H.ctrl_i(self.vs, self.vr), seg, segmented=bool(self.pending))
+                self.vs = (self.vs + 1) & 7
+                return self._reply(self.last)
+            return self._reply(H.build_frame(_C, _S, H.ctrl_rr(self.vr)))
+        if f.kind != "I":
+            return
+        if f.ns != self.vr:  # duplikat zapytania
+            return self._reply(H.build_frame(_C, _S, H.ctrl_rr(self.vr)))
+        self.vr = (self.vr + 1) & 7
+        apdu = f.info[3:]
+        if apdu[0] == 0x60 and self.sn and bytes.fromhex("60857405080101") in apdu:
+            return self._apdu(bytes.fromhex("6128A109060760857405080102A203020101A305A103020102"
+                                            "BE0F040D0800065F04001802200960FA00"))
+        if apdu[0] == 0x60:
+            return self._apdu(bytes.fromhex("6128A1090607608574050801" + ("02" if self.sn else "01") +
+                                            "A203020100A305A103020100BE0F040D0800065F04001802200960FA00"))
+        if apdu[0] == 0x05:  # READ (SN)
+            name = int.from_bytes(apdu[3:5], "big")
+            if name == 0xFA08:
+                items = b"".join(b"\x02\x04\x10" + (0x2000 + 0x100 * k).to_bytes(2, "big") + b"\x12\x00\x03\x11\x00"
+                                 + b"\x09\x06" + bytes([1, 0, k + 1, 8, 0, 255]) for k in range(20))
+                return self._apdu(b"\x0C\x01\x00\x01\x14" + items)
+            return self._apdu(b"\x0C\x01\x00\x06" + name.to_bytes(4, "big"))
+        return self._apdu(bytes([0xC4, 0x01, 0xC1, 0x00, 0x06]) + (1000 + self.vr).to_bytes(4, "big"))
+
+
+class MemTransport:
+    def __init__(self, m): self.m = m
+    def flush_input(self): self.m.out.clear()
+    def send(self, data, label=""): self.m.handle(data)
+    def recv_frame(self): return self.m.out.pop(0) if self.m.out else None
+
+
+def lossy_read(max_info=None, sn_cache=None, **kw):
+    m = LossyMeter(**kw)
+    c = HdlcDlmsClient(MemTransport(m), server_physical=1234, server_address_size=4, retries=3)
+    c.max_info_rx, c.sn_cache = max_info, sn_cache
+    c.connect_link(); c.associate()
+    return [c.get(3, f"1-0:{k}.8.0.255", 2).value for k in (1, 2, 5)], c, m
+
+
+check("bez strat: 3 odczyty", lossy_read()[0] == [1002, 1003, 1004])
+check("zgubiona odpowiedź -> RR, licznik powtarza", lossy_read(drop={3})[0] == [1002, 1003, 1004])
+check("uszkodzona odpowiedź (FCS) -> RR", lossy_read(corrupt={3})[0] == [1002, 1003, 1004])
+check("licznik nie usłyszał zapytania -> ta sama ramka I", lossy_read(deaf={4})[0] == [1002, 1003, 1004])
+check("zgubiona odpowiedź na AARQ i jej powtórka", lossy_read(drop={2, 3})[0] == [1002, 1003, 1004])
+v, c, _ = lossy_read(drop={3}, retx=False)
+check("licznik bez retransmisji -> nowa sesja (reopen)", v[0] == 1002 and c.reopen_budget == 1)
+try:
+    lossy_read(drop=set(range(3, 30)))
+    check("trwała utrata -> DlmsLinkError", False)
+except DlmsLinkError:
+    check("trwała utrata -> DlmsLinkError", True)
+import tempfile
+cache = os.path.join(tempfile.mkdtemp(), "sn_objects_t.json")
+v, c, m = lossy_read(max_info=32, sn_cache=cache, sn=True, drop={5})
+check("SN: auto-przełączenie z LN, lista obiektów w segmentach 32 B, zgubiony segment",
+      c.assoc.get("referencing") == "SN" and m.maxinfo == 32 and v == [0x2008, 0x2108, 0x2408], str(v))
+check("SN: lista obiektów zapisana w formacie read_profile_sn",
+      os.path.exists(cache) and {"base", "class_id", "version", "obis"} <= set(__import__("json").load(open(cache))[0]))
+check("ReadResponse: data-block-result", A.parse_read_response(bytes.fromhex("0C0102000001030102AA"))
+      == [("block", (False, 1, bytes.fromhex("0102AA")))])
+logging.disable(logging.NOTSET)
+
 print(f"\nWszystkie testy przeszły: {ok}")
 
 

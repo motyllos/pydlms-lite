@@ -15,6 +15,10 @@ Z kluczami (np. Apator, klient 2 = asocjacja 'read', HLS-GMAC + szyfrowanie):
 
 Wyjście: tabela; --csv PLIK dopisuje wiersze (host_time;meter_time;serial;obis;value;unit),
 --json wypisuje JSON (do dalszego przetwarzania).
+Liczniki SN (short name, np. L+G ZMD B40) wykrywane automatycznie z AARE; lista obiektów buforowana
+w scripts/state/sn_objects_<numer>.json (wspólnie z read_profile_sn.py).
+Zakłócona linia RS485: --retries 3 --max-info 32.
+
 Kod wyjścia 3 tylko przy braku podstawowych (1.8.0, 2.8.0, 5.8.0, 8.8.0); brak strefy / --obis to ostrzeżenie.
 
 Licznik ramek klienta: state/ic_<licznik>_c<klient>.json (start = max(zapisany+1, czas Unix)).
@@ -30,7 +34,8 @@ import sys
 from datetime import datetime
 
 from pydlms_lite.axdr import cosem_datetime_to_dt
-from pydlms_lite.cli import add_connection_args, describe_target, hint_for, make_transport, resolve_args, setup_logging
+from pydlms_lite.cli import (add_connection_args, describe_target, hint_for, make_transport, resolve_args,
+                             setup_logging, sn_objects_path)
 from pydlms_lite.client import DlmsError, HdlcDlmsClient
 from pydlms_lite.cosem import UNITS, parse_scaler_unit, scaled
 
@@ -87,6 +92,8 @@ def main():
                     help="system title klienta: 8 znaków ASCII albo 16 hex (zmienna DLMS_SYSTEM_TITLE)")
     ap.add_argument("--state-dir", default="state", help="katalog na licznik ramek")
     ap.add_argument("--all", action="store_true", help="także 6.8.0, 7.8.0, 3.8.0, 4.8.0")
+    ap.add_argument("--hls-plain", action="store_true",
+                    help="wyślij f(StoC) w jawnym ACTION (gdy licznik milczy na szyfrowany)")
     ap.add_argument("--obis", action="append", type=cde_arg, default=[],
                     help="dodatkowy rejestr C.D.E (można wielokrotnie), np. --obis 1.8.2 --obis 2.8.1")
     ap.add_argument("--csv", help="dopisz wynik do pliku CSV")
@@ -103,7 +110,7 @@ def main():
         if cd not in [w[0] for w in wanted]:
             wanted.append((cd, f"rejestr {cd}", False))
 
-    t = None
+    t, c = None, None
     try:
         security, keyinfo = (make_security(a) if a.keys else (None, None))
         t = make_transport(a)
@@ -111,11 +118,16 @@ def main():
                            server_address_size=a.addr_size, retries=a.retries, use_rlrq=not (a.no_rlrq or a.keys),
                            security=security,
                            password=a.password.encode() if a.password and not a.keys else None)
+        c.hls_plain = a.hls_plain
+        c.max_info_rx = a.max_info
+        c.sn_cache = sn_objects_path(a)
         if not a.json:
             print(f"log: {path}\nCel: {describe_target(a)}"
                   + (f", HLS-GMAC ({keyinfo['meter_id']}, asocjacja {a.assoc})" if keyinfo else ""))
         c.connect_link()
         c.associate()
+        if not c.logical_name and not a.json:
+            print(f"adresowanie SN, lista obiektów: {c.sn_cache}")
         host_time = datetime.now()
         meter_time, serial = None, None
         try:
@@ -141,6 +153,8 @@ def main():
         print(f"BŁĄD: {type(e).__name__}: {e}\nSzczegóły w {path}", file=sys.stderr)
         return 1
     finally:
+        if c is not None and c.link_up:
+            c.disconnect_link()  # nie zostawiaj otwartego łącza po błędzie
         if t:
             t.close()
 
